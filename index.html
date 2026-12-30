@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Mobile Compute Grid v3 — Simultaneous Cluster</title>
+<title>Mobile Compute Grid v4 — Dost Phone 5GB Model API</title>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <style>
 body{font-family:system-ui;margin:0;background:#0b1020;color:#eef}
@@ -16,12 +16,14 @@ pre{white-space:pre-wrap;word-break:break-word}
 #cluster{font-size:18px;font-weight:800;margin-bottom:8px}
 #dim{display:none;position:fixed;inset:0;background:#000;color:#334;z-index:9;padding:40px;text-align:center}
 </style></head>
-<body><main><h1>📱 Mobile Compute Grid v3</h1><div class="card"><h2>Local P2P 12GB+ Cluster</h2>
+<body><main><h1>📱 Mobile Compute Grid v4</h1><div class="card"><h2>Local P2P 12GB+ Cluster</h2>
 <button onclick="window.open('http://127.0.0.1:8080','_blank')">Local P2P 12GB+ Cluster kholo</button>
 <p>Master (Termux):</p><pre id="p2p-master">curl -fsSL https://raw.githubusercontent.com/RJrazz4/mobile-compute-grid/main/p2p-termux/master-setup.sh | bash</pre>
 <button onclick="navigator.clipboard.writeText(document.getElementById('p2p-master').innerText)">Copy Master command</button>
 <p>Friend Worker (Termux):</p><pre id="p2p-worker">curl -fsSL https://raw.githubusercontent.com/RJrazz4/mobile-compute-grid/main/p2p-termux/worker-setup.sh | bash</pre>
 <button onclick="navigator.clipboard.writeText(document.getElementById('p2p-worker').innerText)">Copy Worker command</button></div>
+<div class="card"><h2>🧠 Dost Phone 5GB Model API</h2>
+<p>Dost ka phone (iPhone/Android) browser me bada model (Qwen2.5-7B q4, ~4.7GB) ek baar download karke cache karega. Phir Master Controller se MQTT API call jayegi, dost phone process karke jawab token-by-token stream karega. Dost ko sirf Worker link kholkar <b>Start Worker</b> + <b>Model Download/Cache</b> dabana hai, screen ON rakhni hai.</p></div>
 <div id="app"></div></main>
 <div id="dim"><h2>Worker running…</h2><p id="dimStatus">Jud raha hai…</p><p>Screen dim hai par ON rahegi, kaam chal raha hai. Connection toote to khud wapas jud jayega — dobara link kholna nahi padega. Dim hatane ke liye tap karo (worker band nahi hoga).</p></div>
 <script src="app.js"></script></body></html>

@@ -34,9 +34,19 @@ if (role === 'worker') {
   // wid fixed: disconnect/reconnect par bhi wahi worker pehchana jayega
   const wid = localStorage.getItem('grid-wid') || (() => { const v = 'w-' + rnd(6); localStorage.setItem('grid-wid', v); return v; })();
   let busy = false, worker, cur = null, started = false, wakeSentinel = null;
+  let modelReady = null, storageGB = null;
   app.innerHTML = `<div class="card"><h2>Worker Mode</h2><p>Room <b>${esc(room)}</b> · PIN <b>${esc(pin)}</b></p>
   <p>Ek baar Start dabao — screen on rahegi, connection toote to khud wapas jud jayega. Dobara link kholna nahi padega.</p>
-  <button id="start">▶ Start Worker</button><pre id="log"></pre></div>`;
+  <button id="start">▶ Start Worker</button>
+  <h3>🧠 Bada Model API (dost phone = server)</h3>
+  <p>Ek baar model download hokar phone ke cache me rahega. Phir Master MQTT API se is phone ko chat call karega, jawab yahi phone process karke bhejega. Screen ON rakho.</p>
+  <select id="bigModel">
+    <option value="onnx-community/Qwen2.5-7B-Instruct">Qwen2.5-7B q4 (~4.7GB, 5GB-class)</option>
+    <option value="onnx-community/Qwen2.5-3B-Instruct">Qwen2.5-3B q4 (~1.9GB)</option>
+    <option value="onnx-community/Qwen2.5-1.5B-Instruct">Qwen2.5-1.5B q4 (~1.0GB)</option>
+  </select>
+  <button id="preload">⬇ Model Download + Cache karo</button>
+  <p id="storageInfo" style="font-size:14px;opacity:.85"></p><pre id="log"></pre></div>`;
   const dim = document.getElementById('dim'), dimStatus = document.getElementById('dimStatus');
   const setStatus = s => { if (dimStatus) dimStatus.textContent = s; };
   // Dim par tap = sirf dim hatao, worker band NAHI hota, wake-lock chalta rehta hai
@@ -59,27 +69,61 @@ if (role === 'worker') {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) keepScreenOn(); });
   setInterval(keepScreenOn, 15000); // lock chhut gaya ho to wapas pakdo
 
+  async function refreshStorage() {
+    try { await navigator.storage?.persist?.();
+      const e = await navigator.storage?.estimate?.();
+      if (e) { storageGB = { used: +(e.usage/1e9).toFixed(2), quota: +(e.quota/1e9).toFixed(2) };
+        document.getElementById('storageInfo').textContent =
+          `Cache storage: ${storageGB.used}GB use / ${storageGB.quota}GB quota` +
+          (modelReady ? ` · ✅ Model taiyaar: ${modelReady}` : ''); }
+    } catch (e) {}
+  }
+  function ensureWorker() {
+    if (worker) return worker;
+    worker = new Worker('ai-worker.js', { type: 'module' });
+    worker.onmessage = e => {
+      const d = e.data;
+      if (d.type !== 'token') log((d.msg || JSON.stringify(d)).slice(0, 300));
+      if (d.type === 'model-ready') { modelReady = d.model; refreshStorage(); }
+      if (d.type === 'result' || d.type === 'error') { busy = false; cur = null; refreshStorage(); }
+      pub(d.api ? 'api-response' : 'progress', { wid, ...d });
+    };
+    return worker;
+  }
+  document.getElementById('preload').onclick = async () => {
+    if (busy) return log('Pehle chal raha kaam khatm hone do');
+    await refreshStorage();
+    busy = true; cur = 'preload';
+    log('⬇ Model download shuru — screen ON rakho, pehli baar time lagega…');
+    ensureWorker().postMessage({ kind: 'preload', api: true, reqId: 'preload-' + wid,
+      model: document.getElementById('bigModel').value });
+  };
+  refreshStorage();
   document.getElementById('start').onclick = async () => {
     if (started) { dim.style.display = 'block'; return; } // dobara Start = kuch band nahi hoga
     started = true;
     document.getElementById('start').textContent = '✓ Worker chal raha hai';
     dim.style.display = 'block'; setStatus('Jud raha hai…');
     await keepScreenOn();
-    worker = new Worker('ai-worker.js', { type: 'module' });
-    worker.onmessage = e => {
-      const d = e.data; log(JSON.stringify(d).slice(0, 300));
-      if (d.type === 'result' || d.type === 'error') { busy = false; cur = null; }
-      pub('progress', { wid, ...d });
-    };
+    ensureWorker();
     const hb = () => client?.connected && pub('heartbeat', {
       wid, type: 'mobile-browser', os: navigator.userAgent,
       cores: navigator.hardwareConcurrency || 4,
       ram_gb: navigator.deviceMemory || 0,
       webgpu: !!navigator.gpu, gpu: navigator.gpu ? 'WebGPU' : 'WASM',
-      busy, chunkId: cur, ts: Date.now()
+      busy, chunkId: cur, ts: Date.now(), modelReady, storageGB, api: !!modelReady
     });
     connect((t, d) => {
-      if (t === base + '/task' && d.target === wid && !busy) { busy = true; cur = d.chunkId; worker.postMessage(d); }
+      if (t === base + '/task' && d.target === wid && !busy) { busy = true; cur = d.chunkId; ensureWorker().postMessage(d); }
+      // Dost Phone API: Master ka chat call / preload order (target na ho to koi bhi idle worker)
+      if (t === base + '/api-request' && (!d.target || d.target === wid) && !busy) {
+        busy = true; cur = d.reqId;
+        ensureWorker().postMessage({ ...d, kind: 'api-chat', api: true });
+      }
+      if (t === base + '/api-preload' && (!d.target || d.target === wid) && !busy) {
+        busy = true; cur = 'preload';
+        ensureWorker().postMessage({ ...d, kind: 'preload', api: true });
+      }
     }, state => {
       if (state === 'connected') { setStatus('✓ Connected — kaam chal raha hai, screen on rahegi'); hb(); keepScreenOn(); }
       else setStatus('↻ Connection toota — khud wapas jud raha hai, kuch mat dabao…');
@@ -120,6 +164,21 @@ Scene 3: raat me taare</textarea>
   <label><input type="checkbox" id="useSpace" style="width:auto"> HF Space fallback (koi phone na ho to)</label>
   <input id="spaceUrl" placeholder="HF Space API URL (https://…/run/predict)">
   <button id="send">⚡ Sab Phones Par Ek Saath Chalao</button></div>
+  <div class="card"><h3>🔌 Dost Phone API — 5GB Model (Master yahan se chalao)</h3>
+  <p style="font-size:14px;opacity:.85">API endpoint (MQTT/WSS): <code>wss://broker.emqx.io:8084/mqtt</code><br>
+  Request topic: <code>${base}/api-request</code> · Response: <code>${base}/api-response</code><br>
+  <span id="apiTarget">Target: koi worker nahi juda</span></p>
+  <select id="apiModel">
+    <option value="onnx-community/Qwen2.5-7B-Instruct">Qwen2.5-7B q4 (~4.7GB)</option>
+    <option value="onnx-community/Qwen2.5-3B-Instruct">Qwen2.5-3B q4 (~1.9GB)</option>
+    <option value="onnx-community/Qwen2.5-1.5B-Instruct">Qwen2.5-1.5B q4 (~1.0GB)</option>
+  </select>
+  <button id="apiPreload">⬇ Dost Phone Par Model Download/Cache Karo</button>
+  <textarea id="apiPrompt" rows="4" placeholder="API prompt likho — jawab dost ke phone par process hokar stream hoga">Ek line me batao: tum kis phone par chal rahe ho?</textarea>
+  <label>Max tokens <input id="apiTokens" type="number" value="256" min="16" max="512"></label>
+  <button id="apiSend">🔌 API Call Bhejo (dost phone process karega)</button>
+  <pre id="apiOut">API jawab yahan stream hoga…</pre>
+  <button id="apiCopy">Copy API Code (JS)</button></div>
   <div class="card"><h3>🧩 Auto-Merged Result (original order)</h3><div id="merged"><i>Abhi koi job nahi</i></div></div>
   <div class="card"><h3>Log</h3><pre id="log"></pre></div>`;
 
@@ -241,7 +300,54 @@ Scene 3: raat me taare</textarea>
   }
   document.getElementById('send').onclick = startJob;
 
+  // ---- Dost Phone API (Master side) ----
+  const apiCalls = new Map(); let apiSeq = 0;
+  const apiWorker = () => alive().find(w => w.modelReady && !w.busy) || idleAlive()[0] || alive()[0];
+  function apiCall(prompt, opts = {}) {
+    return new Promise((resolve, reject) => {
+      const w = apiWorker();
+      if (!w) return reject(new Error('Koi dost phone nahi juda'));
+      const reqId = 'api-' + Date.now() + '-' + (++apiSeq);
+      apiCalls.set(reqId, { resolve, reject, text: '', onToken: opts.onToken });
+      pub('api-request', { reqId, target: w.wid, prompt,
+        messages: opts.messages, model: opts.model || document.getElementById('apiModel').value,
+        max_tokens: opts.max_tokens || +document.getElementById('apiTokens').value || 256 });
+      log('🔌 API call → ' + w.wid + ' (' + reqId + ')');
+      setTimeout(() => { if (apiCalls.has(reqId)) { apiCalls.delete(reqId);
+        reject(new Error('API timeout — dost phone screen ON hai?')); } }, 600000);
+    });
+  }
+  window.GridAPI = { chat: (prompt, opts) => apiCall(prompt, opts),
+    endpoint: { broker: 'wss://broker.emqx.io:8084/mqtt',
+      requestTopic: base + '/api-request', responseTopic: base + '/api-response' } };
+  document.getElementById('apiPreload').onclick = () => {
+    const w = apiWorker(); if (!w) return log('Koi dost phone nahi juda — link bhejo');
+    pub('api-preload', { reqId: 'preload-' + w.wid, target: w.wid,
+      model: document.getElementById('apiModel').value });
+    log('⬇ Preload order → ' + w.wid + ' (dost screen ON rakhe)');
+  };
+  document.getElementById('apiSend').onclick = async () => {
+    const out = document.getElementById('apiOut'); out.textContent = '⏳ Dost phone process kar raha…\n';
+    try { await apiCall(document.getElementById('apiPrompt').value,
+      { onToken: t => out.textContent += t }); }
+    catch (e) { out.textContent += '\n⚠ ' + e.message; }
+  };
+  document.getElementById('apiCopy').onclick = async () => {
+    const code = `// Dost Phone API — MQTT endpoint\nconst c = mqtt.connect('wss://broker.emqx.io:8084/mqtt');\nc.on('connect', () => {\n  c.subscribe('${base}/api-response');\n  c.publish('${base}/api-request', JSON.stringify({\n    reqId: 'r1', prompt: 'Namaste, ek line me jawab do',\n    model: 'onnx-community/Qwen2.5-7B-Instruct', max_tokens: 256 }));\n});\nc.on('message', (t, m) => { const d = JSON.parse(m);\n  if (d.type === 'token') process.stdout.write(d.delta);\n  if (d.type === 'result') console.log('\\nDONE', d.model, d.ms + 'ms'); });`;
+    await navigator.clipboard.writeText(code); log('API code copy ho gaya');
+  };
+
   connect((t, d) => {
+    if (t === base + '/api-response') {
+      const call = apiCalls.get(d.reqId);
+      if (d.type === 'model-ready') log('✅ Dost phone model taiyaar: ' + d.model);
+      if (d.type === 'download') log('⬇ Dost phone download: ' + (d.file || '') + ' ' + d.percent + '%');
+      if (call && d.type === 'token') { call.text += d.delta; call.onToken?.(d.delta); }
+      if (call && d.type === 'result') { apiCalls.delete(d.reqId); call.resolve(d.result);
+        log('🔌 API jawab pura (' + d.model + ', ' + d.ms + 'ms)'); }
+      if (call && d.type === 'error') { apiCalls.delete(d.reqId); call.reject(new Error(d.error)); }
+      render(); return;
+    }
     if (t === base + '/heartbeat') {
       const old = workers.get(d.wid) || {};
       workers.set(d.wid, { ...old, ...d, seen: Date.now() });
@@ -367,7 +473,7 @@ Scene 3: raat me taare</textarea>
       return `<div class="phone"><b>${esc(w.wid)}</b> ${esc(w.type || 'mobile-browser')} · ${w.busy ? 'BUSY' : 'IDLE'}
         · cores ${w.cores} · ${w.webgpu ? 'WebGPU' : 'WASM'} · weight ${weight(w).toFixed(1)}
         <br>Chunk: ${c ? (c.index + 1) + '/' + c.total + (c.frameStart ? ` (frames ${c.frameStart}-${c.frameEnd})` : '') + (c.stage ? ' stage ' + c.stage : '') : '—'}
-        · Speed: ${w.speed ? (+w.speed).toFixed(1) + ' tok/fps' : '—'} · heartbeat ${Math.round((now - w.seen) / 1000)}s pehle
+        · Speed: ${w.speed ? (+w.speed).toFixed(1) + ' tok/fps' : '—'}${w.modelReady ? '<br>🧠 API Model: ' + esc(w.modelReady) : ''}${w.storageGB ? ' · Cache ' + w.storageGB.used + '/' + w.storageGB.quota + 'GB' : ''} · heartbeat ${Math.round((now - w.seen) / 1000)}s pehle
         <div class="bar"><i style="width:${pct}%"></i></div>${pct}%</div>`;
     }).join('') : '<i>Koi phone nahi juda… dost ko link bhejo</i>';
     let master = 0;
@@ -378,6 +484,8 @@ Scene 3: raat me taare</textarea>
     }
     document.getElementById('masterBar').style.width = master + '%';
     document.getElementById('masterTxt').textContent = 'Master Progress: ' + master + '%';
+    const at = document.getElementById('apiTarget'), aw = apiWorker();
+    if (at) at.textContent = aw ? `Target: ${aw.wid}${aw.modelReady ? ' · ✅ ' + aw.modelReady : ' · model cache nahi hai, pehle preload karo'}` : 'Target: koi worker nahi juda';
   }
   render();
 }
