@@ -1,8 +1,21 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Mobile Compute Grid v2</title>
+<title>Mobile Compute Grid v3 — Simultaneous Cluster</title>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
-<style>body{font-family:system-ui;margin:0;background:#0b1020;color:#eef}main{max-width:640px;margin:auto;padding:20px}button,input,select,textarea{width:100%;padding:14px;margin:8px 0;border-radius:12px;border:1px solid #445;font-size:16px;box-sizing:border-box}button{background:#2563eb;color:#fff;border:0;font-weight:700}.card{background:#151c33;padding:16px;border-radius:16px;margin:14px 0}pre{white-space:pre-wrap;word-break:break-word}#dim{display:none;position:fixed;inset:0;background:#000;color:#334;z-index:9;padding:40px;text-align:center}</style></head>
-<body><main><h1>📱 Mobile Compute Grid v2 v2</h1><div id="app"></div></main>
+<style>
+body{font-family:system-ui;margin:0;background:#0b1020;color:#eef}
+main{max-width:680px;margin:auto;padding:20px}
+button,input,select,textarea{width:100%;padding:14px;margin:8px 0;border-radius:12px;border:1px solid #445;font-size:16px;box-sizing:border-box}
+button{background:#2563eb;color:#fff;border:0;font-weight:700}
+.card{background:#151c33;padding:16px;border-radius:16px;margin:14px 0}
+pre{white-space:pre-wrap;word-break:break-word}
+.bar{height:14px;background:#26304f;border-radius:8px;overflow:hidden;margin:6px 0}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,#22c55e,#38bdf8);transition:width .4s}
+.bar.master{height:22px}
+.phone{background:#0f1730;border:1px solid #2b3a63;border-radius:12px;padding:12px;margin:10px 0;font-size:14px}
+#cluster{font-size:18px;font-weight:800;margin-bottom:8px}
+#dim{display:none;position:fixed;inset:0;background:#000;color:#334;z-index:9;padding:40px;text-align:center}
+</style></head>
+<body><main><h1>📱 Mobile Compute Grid v3</h1><div id="app"></div></main>
 <div id="dim"><h2>Worker running…</h2><p>Screen dim hai, kaam chal raha hai. Band karne ke liye tap karo.</p></div>
 <script src="app.js"></script></body></html>
