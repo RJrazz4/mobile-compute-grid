@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Master-First P2P Overflow launcher: pehle Master 12GB local, sirf deficit layers doston par."""
-import json, math, os, socket, struct, subprocess, sys, urllib.request
+import concurrent.futures, ipaddress, json, math, os, socket, struct, subprocess, sys, urllib.request
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(BASE)
@@ -62,6 +62,64 @@ def port_open(host, port=50052, timeout=2):
         with socket.create_connection((host, port), timeout=timeout): return True
     except Exception: return False
 
+def local_lan_ips():
+    """Hotspot/LAN par Master ke apne IP khud dhundho (VPN/Tailscale ki zaroorat nahi).
+    Ek hi hotspot par Master aam taur par 192.168.x.1 hota hai, dost 192.168.x.N."""
+    ips = []
+    # UDP connect trick: asal me packet nahi jata, OS bata deta hai kaunsa interface use hoga
+    for target in ("192.168.43.1", "192.168.1.1", "10.0.0.1", "8.8.8.8"):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect((target, 80))
+            ip = s.getsockname()[0]
+            s.close()
+            if ip and not ip.startswith("127.") and ip not in ips:
+                ips.append(ip)
+        except Exception:
+            pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if not ip.startswith("127.") and ip not in ips:
+                ips.append(ip)
+    except Exception:
+        pass
+    return ips
+
+def scan_lan_workers(port=50052):
+    """Usi hotspot/LAN (/24) par rpc-server (port 50052) chalane wale dost khud dhundho."""
+    mine = local_lan_ips()
+    print("Master LAN IP:", ", ".join(mine) if mine else "nahi mila — hotspot ON hai?")
+    found = []
+    for my_ip in mine:
+        net = ipaddress.ip_network(my_ip + "/24", strict=False)
+        hosts = [str(h) for h in net.hosts() if str(h) != my_ip]
+        print(f"Scan kar raha: {net} (port {port}) …")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=64) as ex:
+            for ip, ok in zip(hosts, ex.map(lambda h: port_open(h, port, timeout=0.4), hosts)):
+                if ok and ip not in found:
+                    found.append(ip)
+                    print(f"  ✓ Dost mila: {ip}:{port}")
+    if not found:
+        print("Koi dost nahi mila. Check: dost usi hotspot par hai? worker-setup.sh chala? screen ON hai?")
+    return found
+
+def scan_and_add():
+    """LAN scan karke mile doston ko workers.json me add karo (IP haath se likhna nahi padega)."""
+    found = scan_lan_workers()
+    if not found:
+        return
+    w = load(WORKERS, [])
+    known = {x["ip"] for x in w}
+    for ip in found:
+        if ip in known:
+            print(ip, "pehle se add hai")
+            continue
+        v = input(f"{ip} usable GB kitna? (khali = 4): ").strip()
+        w.append({"ip": ip, "port": 50052, "usable_gb": float(v) if v else 4.0})
+        print(ip, "add ho gaya ✓")
+    save(WORKERS, w)
+
 def launch(model_path):
     cfg = load(CONFIG, {})
     master_gb = float(cfg.get("master_usable_gb") or auto_master_gb())
@@ -83,7 +141,8 @@ def launch(model_path):
     else:
         total_worker = sum(float(w["usable_gb"]) for w in online)
         if total_worker < deficit:
-            print(f"RUKO: deficit {deficit:.2f} GB hai, online workers sirf {total_worker:.2f} GB. Aur dost jodo.")
+            print(f"RUKO: deficit {deficit:.2f} GB hai, online workers sirf {total_worker:.2f} GB.")
+            print("Dost usi hotspot par hai to menu me 7) Hotspot LAN scan chalao — IP khud mil jayega, VPN nahi chahiye.")
             return
         overflow = math.ceil((deficit / size_gb) * layers)
         local_layers = layers - overflow
@@ -106,7 +165,8 @@ def launch(model_path):
 def menu():
     os.makedirs(MODELS, exist_ok=True)
     while True:
-        print("\n1) Model launch  2) Dost add  3) Dost remove  4) Dost list  5) GGUF download  6) Config  0) Band")
+        print("\n1) Model launch  2) Dost add (IP likhkar)  3) Dost remove  4) Dost list")
+        print("5) GGUF download  6) Config  7) Hotspot LAN scan — dost khud dhundhkar add  0) Band")
         c = input("Chuno: ").strip()
         if c == "0": break
         elif c == "1":
@@ -136,7 +196,10 @@ def menu():
             v = input("Master usable GB (khali = auto): ").strip()
             cfg["master_usable_gb"] = float(v) if v else None
             save(CONFIG, cfg)
+        elif c == "7":
+            scan_and_add()
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1: launch(sys.argv[1])
+    if len(sys.argv) > 1 and sys.argv[1] in ("scan", "--scan"): scan_and_add()
+    elif len(sys.argv) > 1: launch(sys.argv[1])
     else: menu()
