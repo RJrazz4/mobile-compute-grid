@@ -16,6 +16,12 @@ pre{white-space:pre-wrap;word-break:break-word}
 #cluster{font-size:18px;font-weight:800;margin-bottom:8px}
 #dim{display:none;position:fixed;inset:0;background:#000;color:#334;z-index:9;padding:40px;text-align:center}
 </style></head>
-<body><main><h1>📱 Mobile Compute Grid v3</h1><div id="app"></div></main>
+<body><main><h1>📱 Mobile Compute Grid v3</h1><div class="card"><h2>Local P2P 12GB+ Cluster</h2>
+<button onclick="window.open('http://127.0.0.1:8080','_blank')">Local P2P 12GB+ Cluster kholo</button>
+<p>Master (Termux):</p><pre id="p2p-master">curl -fsSL https://raw.githubusercontent.com/RJrazz4/mobile-compute-grid/main/p2p-termux/master-setup.sh | bash</pre>
+<button onclick="navigator.clipboard.writeText(document.getElementById('p2p-master').innerText)">Copy Master command</button>
+<p>Friend Worker (Termux):</p><pre id="p2p-worker">curl -fsSL https://raw.githubusercontent.com/RJrazz4/mobile-compute-grid/main/p2p-termux/worker-setup.sh | bash</pre>
+<button onclick="navigator.clipboard.writeText(document.getElementById('p2p-worker').innerText)">Copy Worker command</button></div>
+<div id="app"></div></main>
 <div id="dim"><h2>Worker running…</h2><p>Screen dim hai, kaam chal raha hai. Band karne ke liye tap karo.</p></div>
 <script src="app.js"></script></body></html>
