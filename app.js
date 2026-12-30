@@ -7,37 +7,82 @@ let room = q.get('room') || rnd(8), pin = q.get('pin') || String(100000 + Math.f
 const base = `grid/${room}/${pin}`, app = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let client;
-function connect(onmsg) {
-  client = mqtt.connect('wss://broker.emqx.io:8084/mqtt', { clientId: 'grid-' + rnd(10), clean: true, reconnectPeriod: 3000 });
-  client.on('connect', () => { client.subscribe(base + '/#'); log('Connected ✓ Room ' + room); });
+function connect(onmsg, onstate) {
+  // Auto-reconnect: connection toote to khud wapas judega, dobara Start nahi dabana.
+  // clientId fixed rakho taaki reconnect par wahi pehchan rahe.
+  const cid = 'grid-' + (localStorage.getItem('grid-cid') || (() => { const v = rnd(10); localStorage.setItem('grid-cid', v); return v; })());
+  client = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+    clientId: cid, clean: true, reconnectPeriod: 2000, connectTimeout: 10000, keepalive: 30
+  });
+  client.on('connect', () => { client.subscribe(base + '/#'); log('Connected ✓ Room ' + room); onstate?.('connected'); });
+  client.on('reconnect', () => { log('Reconnect ho raha hai…'); onstate?.('reconnecting'); });
+  client.on('offline', () => { log('Offline — net aate hi khud jud jayega'); onstate?.('offline'); });
+  client.on('close', () => onstate?.('reconnecting'));
+  client.on('error', () => onstate?.('reconnecting'));
   client.on('message', (t, m) => { try { onmsg(t, JSON.parse(m.toString())); } catch (e) {} });
+  // Net wapas aaye / page foreground aaye to turant reconnect try karo (wait mat karo)
+  addEventListener('online', () => { if (client && !client.connected) client.reconnect(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && client && !client.connected) client.reconnect();
+  });
+  return client;
 }
 function log(s) { const e = document.getElementById('log'); if (e) e.textContent = s + '\n' + e.textContent; }
 const pub = (sub, obj) => client?.publish(base + '/' + sub, JSON.stringify(obj));
 
 if (role === 'worker') {
-  const wid = 'w-' + rnd(6); let busy = false, worker, cur = null;
+  // wid fixed: disconnect/reconnect par bhi wahi worker pehchana jayega
+  const wid = localStorage.getItem('grid-wid') || (() => { const v = 'w-' + rnd(6); localStorage.setItem('grid-wid', v); return v; })();
+  let busy = false, worker, cur = null, started = false, wakeSentinel = null;
   app.innerHTML = `<div class="card"><h2>Worker Mode</h2><p>Room <b>${esc(room)}</b> · PIN <b>${esc(pin)}</b></p>
+  <p>Ek baar Start dabao — screen on rahegi, connection toote to khud wapas jud jayega. Dobara link kholna nahi padega.</p>
   <button id="start">▶ Start Worker</button><pre id="log"></pre></div>`;
-  document.getElementById('dim').onclick = () => document.getElementById('dim').style.display = 'none';
+  const dim = document.getElementById('dim'), dimStatus = document.getElementById('dimStatus');
+  const setStatus = s => { if (dimStatus) dimStatus.textContent = s; };
+  // Dim par tap = sirf dim hatao, worker band NAHI hota, wake-lock chalta rehta hai
+  dim.onclick = () => { dim.style.display = 'none'; };
+
+  // Screen-on wake-lock: chhute hi khud dobara maango (foreground aane par bhi)
+  async function keepScreenOn() {
+    if (!started || document.hidden) return;
+    try {
+      if (wakeSentinel && !wakeSentinel.released) return;
+      wakeSentinel = await navigator.wakeLock?.request('screen');
+      wakeSentinel?.addEventListener('release', () => { wakeSentinel = null; setTimeout(keepScreenOn, 1000); });
+      if (wakeSentinel) log('Screen-on lock ON ✓');
+    } catch (e) {
+      // iPhone purana Safari / lock fail: sach batao, jhootha daava nahi
+      log('Wake-lock nahi mila — Settings me Auto-Lock = Never kar do, screen on rahegi');
+      setStatus('⚠ Screen khud on rakho (Auto-Lock: Never) — worker chal raha hai');
+    }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) keepScreenOn(); });
+  setInterval(keepScreenOn, 15000); // lock chhut gaya ho to wapas pakdo
+
   document.getElementById('start').onclick = async () => {
-    try { await navigator.wakeLock?.request('screen'); } catch (e) {}
-    document.getElementById('dim').style.display = 'block';
+    if (started) { dim.style.display = 'block'; return; } // dobara Start = kuch band nahi hoga
+    started = true;
+    document.getElementById('start').textContent = '✓ Worker chal raha hai';
+    dim.style.display = 'block'; setStatus('Jud raha hai…');
+    await keepScreenOn();
     worker = new Worker('ai-worker.js', { type: 'module' });
     worker.onmessage = e => {
       const d = e.data; log(JSON.stringify(d).slice(0, 300));
       if (d.type === 'result' || d.type === 'error') { busy = false; cur = null; }
       pub('progress', { wid, ...d });
     };
-    connect((t, d) => {
-      if (t === base + '/task' && d.target === wid && !busy) { busy = true; cur = d.chunkId; worker.postMessage(d); }
-    });
     const hb = () => client?.connected && pub('heartbeat', {
       wid, type: 'mobile-browser', os: navigator.userAgent,
       cores: navigator.hardwareConcurrency || 4,
       ram_gb: navigator.deviceMemory || 0,
       webgpu: !!navigator.gpu, gpu: navigator.gpu ? 'WebGPU' : 'WASM',
       busy, chunkId: cur, ts: Date.now()
+    });
+    connect((t, d) => {
+      if (t === base + '/task' && d.target === wid && !busy) { busy = true; cur = d.chunkId; worker.postMessage(d); }
+    }, state => {
+      if (state === 'connected') { setStatus('✓ Connected — kaam chal raha hai, screen on rahegi'); hb(); keepScreenOn(); }
+      else setStatus('↻ Connection toota — khud wapas jud raha hai, kuch mat dabao…');
     });
     setInterval(hb, 2500); setTimeout(hb, 1200); log('Worker ' + wid + ' ready');
   };
